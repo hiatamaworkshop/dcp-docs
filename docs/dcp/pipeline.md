@@ -331,6 +331,10 @@ if (pessimistic < 0.80 && baseline > 0.90) {
 
 The rationale string is not decorative — it is the audit trail. When this decision is reviewed later, the exact $ST-O value that triggered it is recorded in the Brain output.
 
+### A threshold is only as good as its calibration
+
+The comparisons above (`pessimistic < 0.80`, `live - shadow < 0.05`) show the shape of the pattern, not a tested decision rule. A window statistic moves by chance, and events in real streams are usually not independent of each other. The [Lighthouse Model](./lighthouse-model#what-real-data-changed) pilot measured this on real data: a null model that assumed independence raised an alarm in 99.8% of packages at 10 s windows. Before a threshold drives a change, know how often it fires when nothing has happened.
+
 ## Shadow Lifecycle — on-demand vs always-on
 
 Shadow streams are not free: each active `$O` transform adds processing load proportional to the live throughput. The right deployment mode depends on cost tolerance and response latency requirements.

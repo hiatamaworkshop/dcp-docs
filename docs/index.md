@@ -25,7 +25,7 @@ features:
     link: /dcp/schema-driven-encoder
   - title: Native Operations
     details: DCP as a processing format. Seven primitives — filter, project, sort, agg, join, reshape, split — for brain AIs that operate on positional arrays without decoding.
-    link: /dcp/native-ops
+    link: /dcp/implementation#native-operations
   - title: Agent Profile Adaptation
     details: Observe per-agent error rates, adjust hint density automatically. TCP slow-start for data formats.
     link: /dcp/agent-profile

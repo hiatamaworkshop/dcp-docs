@@ -27,6 +27,7 @@ export default defineConfig({
           { text: 'Shadow Index', link: '/dcp/shadow-index' },
           { text: 'Agent Profile', link: '/dcp/agent-profile' },
           { text: 'Pipeline Control', link: '/dcp/pipeline' },
+          { text: 'Lighthouse Model', link: '/dcp/lighthouse-model' },
           { text: 'Implementation Helpers', link: '/dcp/implementation' },
         ]
       },
@@ -41,7 +42,7 @@ export default defineConfig({
         text: 'Demos',
         items: [
           { text: 'Minecraft Pipeline', link: '/demos/minecraft' },
-          { text: 'Lighthouse Model', link: '/demos/lighthouse' },
+          { text: 'Lighthouse Demo', link: '/demos/lighthouse' },
         ]
       }
     ],
