@@ -117,11 +117,11 @@ Brain: quarantines.some(q => q.payload.reason === "unknown_field")
 
 **Brain decision**:
 ```
-quarantineApprove: { quarantineId, pipelineId }
+quarantineApprove: [{ quarantineId, pipelineId, correctedRecord }]
 rationale: "unknown_field quarantine approved — schema evolution"
 ```
 
-The record is re-injected into the Preprocessor. No data is lost. No pipeline restart required.
+`correctedRecord` is the record without the unknown fields. It is re-injected into the Preprocessor and validated again. `ping` and `gameMode` are not carried downstream. No pipeline restart required.
 
 ## GameRuleBrain rules
 

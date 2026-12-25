@@ -1,6 +1,6 @@
 # Lighthouse Model Demo
 
-> **Status (2026-11-30):** AR / CG / RC scenarios on the mock stream; the same wiring also runs on recorded public CI results and on live test results. A real LLM Brain (`ClaudeBrain`) can run in shadow beside the rule-based primary on the mock stream. 839 tests, 0 fail.
+> **Status (2026-12-24):** AR / CG / RC scenarios on the mock stream; the same wiring also runs on recorded public CI results and on live test results. A real LLM Brain (`ClaudeBrain`) can run in shadow beside the rule-based primary on the mock stream. 922 tests.
 
 A demonstration of the Lighthouse Model: using the DCP Pipeline as an **observation layer** for agentic code generation streams. The core mechanism — re-observing stored raw data through a different lens without touching the live stream — is what the mock scenarios demonstrate. What holds on real data, and what does not, is summarised in [the model page](../dcp/lighthouse-model#what-real-data-changed).
 
@@ -74,24 +74,25 @@ Four agents: `agent-A` (baseline, 95% pass) · `agent-B` (broad coverage, 88%) �
 
 ## Scenario AR — Agent Regression
 
-**Trigger**: `agent-C` pass rate drops from 95% → 70% and stays below its *learned per-agent threshold* for ≥ 2 consecutive ticks.
+**Trigger**: `agent-C` pass rate drops from 95% → 70% and stays below its *learned per-agent threshold* for 1 tick.
 
-Thresholds are per-agent, not a single global bar. Each agent's healthy pass rate is tracked as a learned baseline; "regression" means a drop below *that agent's* normal by at least 0.10 **and** by at least 3.5 standard errors of the current window:
-
-```
-threshold = baseline − max(0.10, 3.5 · √(baseline · (1 − baseline) / n))     n = events in the window
-```
-
-A global 0.80 bar sat only ~1.9σ above a legitimately-low-baseline agent (agent-B at 0.88), firing spurious regressions on quiet baseline (~30% of seeds). A per-agent `baseline − 0.10` fixed that at 50 events/sec only: a fixed delta is a fixed number of σ at one event rate, and when the generator actually ran at about 32 events/sec, quiet false reroutes rose from 0.004 to 0.37 per minute. The standard-error term removes that dependence.
+Thresholds are per-agent, not a single global bar. Each agent's healthy pass rate is tracked as a learned baseline; "regression" means a drop below *that agent's* normal by at least 0.10 **and** past the exact binomial lower tail for the current window:
 
 ```
-TestorAdapter window (5s): agent-C pass rate crosses below its threshold (≈0.85)
-RuleBrain.checkAR(): agentRegressionTicks["agent-C"] = 2 → fires
+threshold = min(baseline − 0.10, (k* + 1) / n)     n = events in the window
+k*        = largest k with P(X ≤ k | n, baseline) < 2·10⁻⁶
+```
+
+The tail is a budget (0.1% false alarms per 600 s across four agents, Šidák over non-overlapping windows), not a fitted constant. It replaced a 3.5-standard-error line that fired on a quiet baseline in 34% of 200 seeds: the normal approximation understated the tail of a binomial near 1, and two consecutive 1 s ticks of a 5 s window were not two samples. Earlier quiet-baseline figures had been measured with a seeded generator that put every seed on the same cycle, so they were one sample.
+
+```
+TestorAdapter window (5s): agent-C pass rate crosses below its threshold (≈0.77 at n ≈ 62)
+RuleBrain.checkAR(): agentRegressionTicks["agent-C"] = 1 → fires
 ```
 
 **Brain decision**:
 ```
-rerouteSchema: { agentId: "agent-C", reason: "pass rate 0.70 < threshold for 3 ticks" }
+rerouteSchema: { agentId: "agent-C", reason: "pass rate 0.70 < threshold" }
 ```
 
 **Dashboard event**:
@@ -101,7 +102,7 @@ rerouteSchema: { agentId: "agent-C", reason: "pass rate 0.70 < threshold for 3 t
 
 **Recovery**: A tick at or above the threshold clears the regression count. The rule can reroute the same agent again only after 3 consecutive healthy ticks, so one noisy tick inside a regression does not produce a second reroute.
 
-**Criterion**: Decision fires within 5 seconds of regression onset. Measured mean latency is about 3.85 s; across 40 seeds the maximum was 6 s, so the tail exceeds the criterion. Agent panel shows a visible per-agent separation.
+**Criterion**: Decision fires within 5 seconds of regression onset. It does not always: over 200 seeds, 87% fired within 5 s and 17 took longer than 8 s or had not fired at 30 s. A quiet baseline still fired in 2 of 200 seeds over 600 s. The lower line also makes small regressions harder to catch.
 
 ## Scenario CG — Coverage Gap
 
@@ -164,17 +165,19 @@ The fine-window replay produces **dip tiles** at the burst windows. Grouping by 
 
 This lens is also where thin windows matter most. With about 12 events per window and a pass rate near 0.95, a Gaussian approximation flagged a false dip in about 41% of quiet replay packages; the exact tail described under [SnapshotCurator tiles](#snapshotcurator-tiles) brought that to 4.3%.
 
+Over 200 seeds, the replay request fired in 190 (it shares the AR line, which moved down).
+
 **Criterion**: Fine-window replay recovers the injected burst at the known position and magnitude. The dip tile `regionStart` aligns with the `burst_start` entry in the scenario truth log.
 
 ## RuleBrain rules
 
 | Rule | Trigger | Condition | Decision |
 |------|---------|-----------|----------|
-| AR | `agent.passRate < threshold` (per-agent, formula above) | Sustained for ≥ 2 ticks | `rerouteSchema` (once per regression) |
+| AR | `agent.passRate < threshold` (per-agent, formula above) | 1 tick | `rerouteSchema` (once per regression) |
 | CG | `domain.gap > 4` | Sustained for ≥ 5 ticks | `schemaUpdate` (once per domain) |
 | RC | passRate in `[0.40, agentThreshold)` then recovery | Recovery above threshold after a 2–7 tick dip | `replayRequest` (once per session) |
 
-Baselines are a plain running mean during a 10-tick warmup, then an EWMA; no threshold is trusted before the warmup ends, and the baseline is frozen while an agent is below threshold so a regression can't re-normalize itself. An agent window with fewer than 3 events neither teaches that baseline nor moves its AR or RC counters, and a tick with no events at all freezes every counter — an observer that sees nothing does not report a gap. AR re-arms after 3 healthy ticks, CG when the gap closes, RC after `brain.reset()`. `reset()` clears per-scenario detection state but keeps the learned baselines (long-lived agent knowledge).
+Baselines are a plain running mean during a 10-tick warmup, then an EWMA; no threshold is trusted before the warmup ends, and only ticks at or above `baseline − 0.10` teach the baseline, so a regression can't re-normalize itself. An agent window with fewer than 3 events neither teaches that baseline nor moves its AR or RC counters, and a tick with no events at all freezes every counter — an observer that sees nothing does not report a gap. AR re-arms after 3 healthy ticks, CG when the gap closes, RC after `brain.reset()`. `reset()` clears per-scenario detection state but keeps the learned baselines (long-lived agent knowledge).
 
 The rules are written for the mock stream.
 
@@ -217,13 +220,15 @@ Tiles are sorted by type priority (spike/dip first, baseline last), then chronol
 `ClaudeBrain implements BrainAdapter` with a real Anthropic API call in place of `RuleBrain`'s rules. Two design constraints shaped it:
 
 - **Deliberation is decoupled from the tick.** `decide()` stays synchronous and the tick stays 1s; the model is neither. `observe()` may start an async deliberation (guarded by an in-flight latch plus a `minIntervalMs` floor — two independent spend guards), and `decide()` drains whatever has arrived. Because a decision surfaces several ticks after the snapshot that provoked it, `meta.snapshotTs` names *which data* the model was looking at — not the tick it happened to drain on.
-- **The proposal gate lives in the Brain, not at the write site.** `validateObserveParams` — the same rulebook `$Q` writes go through — runs before a `replayRequest` becomes a `BrainDecision` at all. A lens the rulebook would reject never reaches the decision log; rejections are counted (`stats.rejectedProposals`) rather than silently retried.
+- **The proposal gate lives in the Brain, not at the write site.** `validateObserveParams` — the same rulebook `$Q` writes go through (which also refuses combinations across `observe`, `compare` and `forecast` rows) — runs before a `replayRequest` becomes a `BrainDecision` at all. A lens the rulebook would reject never reaches the decision log; rejections are counted (`stats.rejectedProposals`) rather than silently retried.
 
 **Measured (real API run, Sonnet 5, $0.49):** the core claim holds — every `replayRequest` correctly carried `window_ms: 1000` + `group_by: ["agentId"]`, and the stated reasons named the right mechanism. But **target identification does not**: the RC burst is caught, but so are quiet, event-free agents at a similar rate (2/17 vs. 5/17 in one run) — the model operates the lens correctly without reliably knowing *which* lens to point where.
 
 **A 2×2×2 discipline experiment** (QUIET/AR/RC × base/placebo/disciplined prompt × Sonnet 5/Sonnet 4.6, $1.41) separated "personality" from "how it's asked": a length-matched placebo moved nothing (p = 1.0), but adding real content collapsed the proposal rate from 14/22 to 3/25 (p = 0.0003) — the framing dominates, not the model. The catch: the same discipline block, phrased as one general "be more conservative" instruction in prose, landed on whichever channel each model happened to overuse and zeroed it out entirely rather than tuning it down — for Sonnet 5 that was the RC `replayRequest` channel itself, deleting the one capability the experiment most wanted to keep. Neither prompt variant is shipped; the conclusion drawn is architectural, not promptable: **keep the accept/reject gate in code (the curator), and let the LLM's contribution stay scoped to lens *selection*** — a decision that also avoids the transcription trap from the earlier A/B work (there is no curator judgment available for the model to copy).
 
 `GET /brain` exposes `ClaudeBrainStats` / the shadow-vs-primary tally for live inspection; nothing in this build promotes `ClaudeBrain` past shadow.
+
+Two additions follow that conclusion. Every decision type now declares whether it is reversible (`replayRequest`) or assertive (`rerouteSchema`, `quarantine`, `schemaUpdate`), and `LIGHTHOUSE_BRAIN_LOG` keeps each deliberation's raw answer so it can be re-read through a different gate without new API calls. `BRAIN_MODE=curated` is a second shadow mode: the model is asked only when the curator flags something, sees no scores or shape names, and may only pick a lens or decline. It has been exercised with stubs; no real model has been measured in that mode.
 
 ## Reference zone and $Q\[pipeline] (L5)
 
@@ -255,7 +260,9 @@ What runs on these streams, beyond the window tiles:
 - **Failure bursts** — many tests failing in one window. A fixed count of 10, and optionally a count judged against the reference windows (`LIGHTHOUSE_RELATIVE_BURST=1`; blind until 8 reference windows exist)
 - **All-pass references** — optionally scored on an exact two-level null in the grouped replays, instead of being left unscored (`LIGHTHOUSE_ALL_PASS_NULL=1`)
 
-The numbers behind these were fixed on recorded public data; none has been measured on a live ingested stream. Detection results and their limits are on the [model page](../dcp/lighthouse-model#what-real-data-changed).
+An opt-in log (`LIGHTHOUSE_INGEST_LOG`) keeps accepted builds across restarts, and a sender script wraps `node --test` so a project's own runs are posted as they finish.
+
+The numbers behind these were fixed on recorded public data. A first read of the live ingest log (27 builds from four projects, 11-28 to 12-16) is descriptive only: persistence was the one detector doing anything, every announcement it had made traced to an environment failure in the sender, and the relative burst count stayed blind because hand-run test suites did not fill enough distinct hours. Detection results and their limits are on the [model page](../dcp/lighthouse-model#what-real-data-changed).
 
 ## Dashboard
 
@@ -275,7 +282,7 @@ HTTP endpoints:
 - `GET /control/coarse-downsample?factor=` — write the coarse view's `downsample_factor` live
 - `GET /control/compare?null_model=&history_ms=&history_clean=` — write `$Q[compare]`
 - `GET /control/forecast?view=&horizons=&recent_windows=&history_ms=&level=&method=` — write `$Q[forecast]`
-- `GET /control/replay?fromTs=&toTs=&window_ms=` — manual replay + reference-zone scoring (see [Reference zone](#reference-zone-and-q-pipeline-l5))
+- `GET /control/replay?fromTs=&toTs=&window_ms=&align=&origin=` — manual replay + reference-zone scoring (see [Reference zone](#reference-zone-and-q-pipeline-l5))
 - `GET /brain` — `ClaudeBrain`/`ShadowBrain` diagnostics (shadow tally, gate/reject counters); `{ mode: "rule" }` when no LLM Brain is running
 
 ## Source
@@ -303,6 +310,8 @@ HTTP endpoints:
 | `server/src/brain-adapter.ts` | `BrainAdapter` interface + `ResettableBrain` |
 | `server/src/claude-brain.ts` | `ClaudeBrain` — LLM `BrainAdapter`, decoupled deliberation + proposal gate |
 | `server/src/shadow-brain.ts` | `ShadowBrain` — primary/shadow tally, never returns shadow decisions from `decide()` |
+| `server/src/curated-brain.ts` | `CuratedPlanner` — curator-triggered lens selection (shadow) |
+| `server/src/brain-log.ts` | Durable log of LLM deliberations and offline re-reading |
 | `server/src/anthropic-ask.ts` | Thin wrapper over the Anthropic Messages API used by `ClaudeBrain` |
 | `server/src/calibration.ts` | False-alarm-rate / detection-power measurement harness (takes a lens as an argument) |
 | `server/src/dashboard.ts` | SSE bridge + HTTP endpoints |

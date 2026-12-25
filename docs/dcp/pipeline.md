@@ -164,7 +164,7 @@ Brain AI never touches data. It never calls pipeline internals directly. It writ
 | Action | Effect |
 |--------|--------|
 | Update routing table (`$R`) | Changes which pipeline receives which schema, next row |
-| Approve quarantine | Re-injects corrected record into Preprocessor |
+| Approve quarantine | Re-injects the corrected record into Preprocessor |
 | Reject quarantine | Drops the held record |
 | Throttle schema | Limits records/sec for a schema |
 | Stop schema | Halts flow for a schema |
@@ -178,7 +178,7 @@ Quarantine is not a dead-letter queue. It is the feedback loop entry point into 
 ```
 Preprocessor detects: type_mismatch / range_violation / unknown_field
   ↓
-PostBox.pushQuarantine(pipelineId, { reason, record })
+PostBox.pushQuarantine(pipelineId, { reason, record, fields })
   ↓
 Brain AI reviews     ← is this a bad record, or a signal the schema is stale?
   ↓
@@ -186,7 +186,7 @@ approve + correctedRecord → re-injected into Preprocessor
 reject                    → silently dropped
 ```
 
-A quarantined record is never silently lost. Brain AI decides whether it represents corruption or schema lag. When quarantine volume rises on a particular field, it signals that the schema needs updating — not that the data is wrong.
+An approval re-injects only the `correctedRecord` it carries, and validation runs on it again; an approval without one drops the record. One Brain tick can decide all pending records. The rule-based default repairs `unknown_field` records by removing the unknown keys and rejects the rest. Brain AI decides whether a record represents corruption or schema lag. When quarantine volume rises on a particular field, it signals that the schema needs updating — not that the data is wrong.
 
 ## Lazy switching
 
